@@ -7,6 +7,11 @@ PLANS_URL = "https://go.tmlmobilidade.pt/hub/api/v1/plans"
 IDS = ["0HN8A", "6LT2V", "F5UJE", "PAXLX", "Q1N3Y"]
 ID_FIELDS = ("_id", "id", "plan_id", "code")
 URL_FIELDS = ("operation_gtfs_normalized_url", "gtfs_url", "gtfs", "download_url", "file_url", "url")
+EXTEND_CALENDAR_AGENCIES = {"ut2", "ut4"}
+calendar_end_by_agency = {
+    agency: os.environ.get(f"{agency.upper()}_CALENDAR_END", "20261231")
+    for agency in EXTEND_CALENDAR_AGENCIES
+}
 DROP_FILES = set()
 DROP_COLS = set()
 KEYS = {
@@ -49,6 +54,11 @@ if os.environ.get("LOCAL_DIR"):
 else:
     plans = json.loads(get(PLANS_URL))
     if isinstance(plans, dict): plans = next((v for v in plans.values() if isinstance(v, list)), [plans])
+    for plan in plans:
+        agency = str(plan.get("agency_code") or "").strip().lower()
+        active_until = str(plan.get("active_until") or "").strip()
+        if agency in EXTEND_CALENDAR_AGENCIES and len(active_until) == 8 and active_until.isdigit():
+            calendar_end_by_agency[agency] = active_until
     by_id = {first(p, ID_FIELDS): p for p in plans if first(p, ID_FIELDS)}
     missing = [i for i in IDS if i not in by_id]
     if missing: sys.exit(f"Plan IDs not found: {missing}. Keys: {list(plans[0].keys()) if plans else None}")
@@ -89,7 +99,28 @@ for name in sorted(files):
                     if seen: continue
                     seen.add(1)
                 w.writerow(row)
+calendar_path = "merged/calendar.txt"
+if os.path.exists(calendar_path):
+    with open(calendar_path, encoding="utf-8", newline="") as source:
+        calendar_reader = csv.DictReader(source)
+        calendar_cols = calendar_reader.fieldnames or []
+        calendar_rows = list(calendar_reader)
 
+    changed = False
+    for calendar in calendar_rows:
+        agency = calendar.get("service_id", "").split(":", 1)[0].lower()
+        target_end = calendar_end_by_agency.get(agency)
+        current_end = calendar.get("end_date", "")
+        if target_end and current_end and current_end < target_end:
+            calendar["end_date"] = target_end
+            changed = True
+
+    if changed:
+        with open(calendar_path, "w", newline="", encoding="utf-8") as destination:
+            writer = csv.DictWriter(destination, calendar_cols, extrasaction="ignore", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(calendar_rows)
+            
 def rows(name):
     path = f"merged/{name}"
     return list(csv.DictReader(open(path, encoding="utf-8", newline=""))) if os.path.exists(path) else []
