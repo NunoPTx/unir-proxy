@@ -6,7 +6,7 @@ const headers = {
   "cache-control": "public, max-age=3600",
 };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers });
-const encodeAssetId = (value) => encodeURIComponent(value).replace(/%3A/gi, ":");
+const encodeAssetId = (value) => encodeURIComponent(value);
 
 export default {
   async fetch(req, env) {
