@@ -4,7 +4,7 @@ import csv, glob, hashlib, io, json, os, sys, time, urllib.parse, urllib.request
 PLANS_URL = "https://go.tmlmobilidade.pt/hub/api/v1/plans"
 IDS = ["0HN8A", "6LT2V", "F5UJE", "PAXLX", "Q1N3Y"]
 ID_FIELDS = ("_id", "id", "plan_id", "code")
-URL_FIELDS = ("gtfs_url", "gtfs", "download_url", "file_url", "url")
+URL_FIELDS = ("operation_gtfs_normalized_url", "gtfs_url", "gtfs", "download_url", "file_url", "url")
 DROP_FILES = set()
 DROP_COLS = set()
 KEYS = {
@@ -86,7 +86,7 @@ stops = [{"stop_id": r.get("stop_id", ""), "stop_name": r.get("stop_name", ""),
           "stop_lat": r.get("stop_lat", ""), "stop_lon": r.get("stop_lon", "")} for r in rows("stops.txt")]
 stop_by_id = {s["stop_id"]: s for s in stops}
 dump({"stops": stops}, "site/stops/list.json")
-dump(stops, "site/all-stops.json")  # retain earlier endpoint
+dump(stops, "site/all-stops.json")  
 
 route_rows = rows("routes.txt")
 route_by_id = {r.get("route_id", ""): r for r in route_rows}
@@ -123,7 +123,6 @@ for (rid, direction), trip in trips_by_key.items():
     dump({"shape": points, "shape_id": trip.get("shape_id", ""), "route_id": rid, "direction_id": int(direction)}, base + "/shape.json")
     dump({"stops": route_stops, "route_id": rid, "direction_id": int(direction)}, base + "/stops.json")
 
-# Line-first static data remains useful to callers of the original sample API.
 line_index = {}
 for r in routes:
     line_id = r["line_id"] or r["route_short_name"]
