@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tml-gtfs-api-deploy
+  group: unir-proxy-deploy
   cancel-in-progress: false
 
 jobs:
