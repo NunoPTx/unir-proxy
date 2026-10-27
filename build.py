@@ -1,5 +1,5 @@
 """Build static JSON files for the UNIR map page's TML transit API."""
-import csv, glob, hashlib, io, json, os, sys, time, urllib.parse, urllib.request, zipfile
+import csv, glob, hashlib, io, json, os, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,21 @@ KEYS = {
 
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "tml-gtfs-api/1.0"})
-    return urllib.request.urlopen(req, timeout=120).read()
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (408, 425, 429) and exc.code < 500:
+                raise
+            error = exc
+        except (TimeoutError, urllib.error.URLError, OSError) as exc:
+            error = exc
+        if attempt == 2:
+            raise error
+        delay = 2 ** (attempt + 1)
+        print(f"Download failed ({error}); retrying in {delay}s ({attempt + 2}/3)", file=sys.stderr)
+        time.sleep(delay)
 
 def first(d, fields):
     return next((d[f] for f in fields if d.get(f)), None)
