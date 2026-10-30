@@ -9,50 +9,62 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 const encodeAssetId = (value) => encodeURIComponent(value);
 const liveHeaders = { ...headers, "cache-control": "no-store" };
 const liveJson = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: liveHeaders });
-const allowedAgencies = new Set(["KJTOU", "1H6XC", "OP1VZ", "VZAS3", "8NDX4"]);
+const agencyPrefixes = new Map(["KJTOU", "1H6XC", "OP1VZ", "VZAS3", "8NDX4"].map((agency, index) => [agency, index + 1]));
+const liveCacheTtl = 5000;
+let liveCache = null;
+let liveCacheExpiresAt = 0;
+let liveRequest = null;
 
 async function getLiveVehicles() {
-  const upstreams = [
-    {
-      url: "https://go.tmlmobilidade.pt/hub/api/v1/realtime/vehicles/positions",
-      normalize: (payload) => (payload?.data ?? []).map((vehicle) => ({
-        agencyId: vehicle.agency_id,
-        id: vehicle.vehicle_id,
-        lat: vehicle.latitude,
-        lng: vehicle.longitude,
-        routeId: vehicle.route_short_name || vehicle.route_id,
-        tripId: `:${vehicle.direction_id ?? 0}:0000`,
-        timestamp: Number(vehicle.created_at ?? vehicle.received_at ?? payload.timestamp) / 1000,
-      })),
-    },
-    {
-      url: "https://go.tmlmobilidade.pt/hub/api/v1/vehicles/positions/gtfs",
-      normalize: (payload) => (payload?.data?.entity ?? []).map(({ vehicle }) => ({
-        agencyId: vehicle?.trip?.route_id?.match(/^\[([^\]]+)\]/)?.[1],
-        id: vehicle?.vehicle?.id,
+  if (liveCache && Date.now() < liveCacheExpiresAt) return liveCache;
+  if (liveRequest) return liveRequest;
+
+  liveRequest = loadLiveVehicles();
+  try {
+    const vehicles = await liveRequest;
+    if (vehicles) {
+      liveCache = vehicles;
+      liveCacheExpiresAt = Date.now() + liveCacheTtl;
+    }
+    return vehicles;
+  } finally {
+    liveRequest = null;
+  }
+}
+
+async function loadLiveVehicles() {
+  try {
+    const response = await fetch("https://go.tmlmobilidade.pt/hub/api/v1/vehicles/positions/gtfs", {
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok) return null;
+
+    const payload = await response.json();
+    const vehicles = (payload?.data?.entity ?? []).map(({ vehicle }) => {
+      const routeId = vehicle?.trip?.route_id ?? "";
+      const agencyId = routeId.match(/^\[([^\]]+)\]/)?.[1]?.toUpperCase();
+      const prefix = agencyPrefixes.get(agencyId);
+      const vehicleId = vehicle?.vehicle?.id;
+      const id = vehicleId == null ? "" : String(vehicleId).replace(/^\[[^\]]+\]/, "");
+      const tripId = String(vehicle?.trip?.trip_id ?? "").replace(/^(?:\[[^\]]+\])+/, "");
+
+      return {
+        agencyId,
+        id: prefix && id ? `${prefix}|${id}` : "",
+        routeId: routeId.replace(/^\[[^\]]+\]/, ""),
         lat: vehicle?.position?.latitude,
         lng: vehicle?.position?.longitude,
-        routeId: vehicle?.trip?.route_id,
-        tripId: `:${vehicle?.trip?.direction_id ?? 0}:0000`,
         timestamp: vehicle?.timestamp,
-      })),
-    },
-  ];
+        tripId,
+      };
+    }).filter((vehicle) =>
+      vehicle.agencyId && vehicle.id && Number.isFinite(Number(vehicle.lat)) && Number.isFinite(Number(vehicle.lng))
+    ).map(({ agencyId, ...vehicle }) => vehicle);
 
-  for (const upstream of upstreams) {
-    try {
-      const response = await fetch(upstream.url, { headers: { accept: "application/json" } });
-      if (!response.ok) continue;
-      const payload = await response.json();
-      const vehicles = upstream.normalize(payload).filter((vehicle) =>
-        allowedAgencies.has(String(vehicle.agencyId ?? "").toUpperCase()) &&
-        vehicle.id != null && Number.isFinite(Number(vehicle.lat)) && Number.isFinite(Number(vehicle.lng))
-      );
-      if (vehicles.length) return vehicles;
-    } catch {}
+    return vehicles.length ? vehicles : null;
+  } catch {
+    return null;
   }
-
-  return null;
 }
 
 export default {
