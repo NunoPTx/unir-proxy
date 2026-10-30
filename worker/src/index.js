@@ -7,6 +7,49 @@ const headers = {
 };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers });
 const encodeAssetId = (value) => encodeURIComponent(value);
+const liveHeaders = { ...headers, "cache-control": "no-store" };
+const liveJson = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: liveHeaders });
+
+async function getLiveVehicles() {
+  const upstreams = [
+    {
+      url: "https://go.tmlmobilidade.pt/hub/api/v1/realtime/vehicles/positions",
+      normalize: (payload) => (payload?.data ?? []).map((vehicle) => ({
+        id: vehicle.vehicle_id,
+        lat: vehicle.latitude,
+        lng: vehicle.longitude,
+        routeId: vehicle.route_short_name || vehicle.route_id,
+        tripId: `:${vehicle.direction_id ?? 0}:0000`,
+        timestamp: Number(vehicle.created_at ?? vehicle.received_at ?? payload.timestamp) / 1000,
+      })),
+    },
+    {
+      url: "https://go.tmlmobilidade.pt/hub/api/v1/vehicles/positions/gtfs",
+      normalize: (payload) => (payload?.data?.entity ?? []).map(({ vehicle }) => ({
+        id: vehicle?.vehicle?.id,
+        lat: vehicle?.position?.latitude,
+        lng: vehicle?.position?.longitude,
+        routeId: vehicle?.trip?.route_id,
+        tripId: `:${vehicle?.trip?.direction_id ?? 0}:0000`,
+        timestamp: vehicle?.timestamp,
+      })),
+    },
+  ];
+
+  for (const upstream of upstreams) {
+    try {
+      const response = await fetch(upstream.url, { headers: { accept: "application/json" } });
+      if (!response.ok) continue;
+      const payload = await response.json();
+      const vehicles = upstream.normalize(payload).filter((vehicle) =>
+        vehicle.id != null && Number.isFinite(Number(vehicle.lat)) && Number.isFinite(Number(vehicle.lng))
+      );
+      if (vehicles.length) return vehicles;
+    } catch {}
+  }
+
+  return null;
+}
 
 export default {
   async fetch(req, env) {
@@ -19,7 +62,15 @@ export default {
     let target;
 
     if (parts.length === 0) {
-      return json({ endpoints: ["/routes/list?operator=unir", "/stops/list?operator=unir", "/route/{route_id}/stops?direction=0&operator=unir", "/route/{route_id}/shape?direction=0&operator=unir", "/stop/{stop_id}/schedule?date=YYYY-MM-DD&limit=300&operator=unir", "/all-stops", "/lines", "/meta"] });
+      return json({ endpoints: ["/routes/list?operator=unir", "/stops/list?operator=unir", "/route/{route_id}/stops?direction=0&operator=unir", "/route/{route_id}/shape?direction=0&operator=unir", "/stop/{stop_id}/schedule?date=YYYY-MM-DD&limit=300&operator=unir", "/vehicles/unir", "/all-stops", "/lines", "/meta"] });
+    }
+    if (parts.length === 2 && parts[0] === "vehicles" && parts[1] === "unir") {
+      const vehicles = await getLiveVehicles();
+      if (!vehicles) return liveJson({ error: "live vehicle positions unavailable" }, 502);
+      return new Response(req.method === "HEAD" ? null : JSON.stringify({ vehicles }), {
+        status: 200,
+        headers: liveHeaders,
+      });
     }
     if (parts[0] === "routes" && parts[1] === "list") target = "/routes/list.json";
     else if (parts[0] === "stops" && parts[1] === "list") target = "/stops/list.json";
