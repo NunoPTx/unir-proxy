@@ -9,12 +9,14 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 const encodeAssetId = (value) => encodeURIComponent(value);
 const liveHeaders = { ...headers, "cache-control": "no-store" };
 const liveJson = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: liveHeaders });
+const allowedAgencies = new Set(["KJTOU", "1H6XC", "OP1VZ", "VZAS3", "8NDX4"]);
 
 async function getLiveVehicles() {
   const upstreams = [
     {
       url: "https://go.tmlmobilidade.pt/hub/api/v1/realtime/vehicles/positions",
       normalize: (payload) => (payload?.data ?? []).map((vehicle) => ({
+        agencyId: vehicle.agency_id,
         id: vehicle.vehicle_id,
         lat: vehicle.latitude,
         lng: vehicle.longitude,
@@ -26,6 +28,7 @@ async function getLiveVehicles() {
     {
       url: "https://go.tmlmobilidade.pt/hub/api/v1/vehicles/positions/gtfs",
       normalize: (payload) => (payload?.data?.entity ?? []).map(({ vehicle }) => ({
+        agencyId: vehicle?.trip?.route_id?.match(/^\[([^\]]+)\]/)?.[1],
         id: vehicle?.vehicle?.id,
         lat: vehicle?.position?.latitude,
         lng: vehicle?.position?.longitude,
@@ -42,6 +45,7 @@ async function getLiveVehicles() {
       if (!response.ok) continue;
       const payload = await response.json();
       const vehicles = upstream.normalize(payload).filter((vehicle) =>
+        allowedAgencies.has(String(vehicle.agencyId ?? "").toUpperCase()) &&
         vehicle.id != null && Number.isFinite(Number(vehicle.lat)) && Number.isFinite(Number(vehicle.lng))
       );
       if (vehicles.length) return vehicles;
