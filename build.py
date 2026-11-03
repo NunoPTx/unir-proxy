@@ -3,7 +3,7 @@ import csv, glob, hashlib, io, json, os, sys, time, urllib.error, urllib.parse, 
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-PLANS_URL = "https://go.tmlmobilidade.pt/hub/api/v1/plans"
+PLANS_URL = "https://go.tmlmobilidade.pt/hub/api/v1/53JAZ/plans"
 IDS = ["0HN8A", "6LT2V", "F5UJE", "PAXLX", "Q1N3Y"]
 ID_FIELDS = ("_id", "id", "plan_id", "code")
 URL_FIELDS = ("operation_gtfs_normalized_url", "gtfs_url", "gtfs", "download_url", "file_url", "url")

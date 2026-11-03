@@ -34,7 +34,7 @@ async function getLiveVehicles() {
 
 async function loadLiveVehicles() {
   try {
-    const response = await fetch("https://go.tmlmobilidade.pt/hub/api/v1/vehicles/positions/gtfs", {
+    const response = await fetch("https://go.tmlmobilidade.pt/hub/api/v1/53JAZ/vehicles/positions/gtfs", {
       headers: { accept: "application/json" },
     });
     if (!response.ok) return null;
