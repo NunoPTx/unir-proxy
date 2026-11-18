@@ -13,29 +13,22 @@ const agencyPrefixes = new Map(["KJTOU", "1H6XC", "OP1VZ", "VZAS3", "8NDX4"].map
 const liveCacheTtl = 5000;
 let liveCache = null;
 let liveCacheExpiresAt = 0;
-let liveRequest = null;
 
 async function getLiveVehicles() {
   if (liveCache && Date.now() < liveCacheExpiresAt) return liveCache;
-  if (liveRequest) return liveRequest;
-
-  liveRequest = loadLiveVehicles();
-  try {
-    const vehicles = await liveRequest;
-    if (vehicles) {
-      liveCache = vehicles;
-      liveCacheExpiresAt = Date.now() + liveCacheTtl;
-    }
-    return vehicles;
-  } finally {
-    liveRequest = null;
+  const vehicles = await loadLiveVehicles();
+  if (vehicles) {
+    liveCache = vehicles;
+    liveCacheExpiresAt = Date.now() + liveCacheTtl;
   }
+  return vehicles ?? liveCache;
 }
 
 async function loadLiveVehicles() {
   try {
     const response = await fetch("https://go.tmlmobilidade.pt/hub/api/v1/53JAZ/vehicles/positions/gtfs", {
       headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(4000),
     });
     if (!response.ok) return null;
 
