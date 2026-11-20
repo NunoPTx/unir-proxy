@@ -4,7 +4,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 PLANS_URL = "https://go.tmlmobilidade.pt/hub/api/v1/53JAZ/plans"
-IDS = ["0HN8A", "6LT2V", "F5UJE", "PAXLX", "Q1N3Y"]
+# IDS = ["0HN8A", "6LT2V", "F5UJE", "PAXLX", "Q1N3Y"]
+IDS = ["PLAGF", "FR6KW", "G1TJK", "9PBPN", "6QSUJ"]
 ID_FIELDS = ("_id", "id", "plan_id", "code")
 URL_FIELDS = ("operation_gtfs_normalized_url", "gtfs_url", "gtfs", "download_url", "file_url", "url")
 EXTEND_CALENDAR_AGENCIES = {"ut2", "ut4"}
