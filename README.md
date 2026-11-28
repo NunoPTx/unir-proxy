@@ -17,5 +17,5 @@ UNIR API proxy with real-time bus positions and static GTFS route data in JSON e
 * `GET /route/{route_id}/stops?direction={id}&operator=unir` - ordered stops for a route variant and direction
 * `GET /route/{route_id}/shape?direction={id}&operator=unir` - shape points for a route variant and direction
 * `GET /stop/{stop_id}/schedule?date=YYYY-MM-DD&operator=unir` - scheduled departures for a stop and date
-* `GET /stop/{stop_id}/realtime - real time arrivals for a stop
+* `GGET /stop/{stop_id}/realtime` - real time arrivals for a stop
 * `GET /vehicles/unir` - live bus positions (planned)
