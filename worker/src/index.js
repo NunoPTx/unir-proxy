@@ -14,6 +14,9 @@ const liveCacheTtl = 5000;
 let liveCache = null;
 let liveCacheExpiresAt = 0;
 const realtimeCacheTtl = 5000;
+const realtimeMatchWindow = 60;
+const realtimeMaxAge = 600;
+const realtimeMaxQueries = 80;
 let realtimeCache = null;
 let realtimeCacheExpiresAt = 0;
 const stripBrackets = (value) => String(value ?? "").replace(/^(?:\[[^\]]+\])+/, "");
@@ -91,38 +94,47 @@ async function loadRealtimeIndex() {
     const entities = payload?.data?.entity;
     if (!Array.isArray(entities)) return null;
 
-    const byStop = new Map();
+    const byTrip = new Map();
     for (const entity of entities) {
       const update = entity?.trip_update;
       const tripId = stripBrackets(update?.trip?.trip_id);
       if (!tripId || !Array.isArray(update.stop_time_update)) continue;
-      const vehicleId = update.vehicle?.id == null ? "" : stripBrackets(update.vehicle.id);
 
+      const stops = [];
       for (const stopUpdate of update.stop_time_update) {
         const relationship = stopUpdate?.schedule_relationship;
         if (relationship && relationship !== "SCHEDULED") continue;
-        const stopId = stopUpdate?.stop_id == null ? "" : String(stopUpdate.stop_id);
         const event = stopUpdate?.arrival ?? stopUpdate?.departure;
         const time = toNumber(event?.time);
-        if (!stopId || time == null || time <= 0) continue;
-        const delay = toNumber(event.delay);
-
-        if (!byStop.has(stopId)) byStop.set(stopId, []);
-        byStop.get(stopId).push({
-          trip_id: tripId,
-          vehicle_id: vehicleId,
-          stop_sequence: toNumber(stopUpdate.stop_sequence),
-          arrival_epoch: time,
-          delay,
-          scheduled_epoch: delay == null ? null : time - delay,
-          updated: toNumber(update.timestamp),
-        });
+        const delay = toNumber(event?.delay);
+        if (time == null || time <= 0 || delay == null) continue;
+        stops.push({ arrival: time, delay, scheduled: time - delay });
       }
+      if (!stops.length) continue;
+
+      stops.sort((a, b) => a.scheduled - b.scheduled);
+      byTrip.set(tripId, { updated: toNumber(update.timestamp), stops });
     }
-    return byStop;
+    return byTrip;
   } catch {
     return null;
   }
+}
+
+function matchRealtime(entry, scheduled) {
+  const { stops } = entry;
+  if (scheduled < stops[0].scheduled - realtimeMatchWindow) return { status: "passed" };
+  let best = stops[0];
+  let bestDiff = Math.abs(best.scheduled - scheduled);
+  for (const stop of stops) {
+    const diff = Math.abs(stop.scheduled - scheduled);
+    if (diff < bestDiff) {
+      best = stop;
+      bestDiff = diff;
+    }
+  }
+  if (bestDiff <= realtimeMatchWindow) return { status: "live", arrival_epoch: best.arrival, delay: best.delay };
+  return { status: "estimated", arrival_epoch: scheduled + best.delay, delay: best.delay };
 }
 
 export default {
@@ -136,7 +148,7 @@ export default {
     let target;
 
     if (parts.length === 0) {
-      return json({ endpoints: ["/routes/list?operator=unir", "/stops/list?operator=unir", "/route/{route_id}/stops?direction=0&operator=unir", "/route/{route_id}/shape?direction=0&operator=unir", "/stop/{stop_id}/schedule?date=YYYY-MM-DD&limit=300&operator=unir", "/stop/{stop_id}/realtime", "/vehicles/unir", "/all-stops", "/lines", "/meta"] });
+      return json({ endpoints: ["/routes/list?operator=unir", "/stops/list?operator=unir", "/route/{route_id}/stops?direction=0&operator=unir", "/route/{route_id}/shape?direction=0&operator=unir", "/stop/{stop_id}/schedule?date=YYYY-MM-DD&limit=300&operator=unir", "/realtime?q={trip_id}@{scheduled_epoch}", "/vehicles/unir", "/all-stops", "/lines", "/meta"] });
     }
     if (parts.length === 2 && parts[0] === "vehicles" && parts[1] === "unir") {
       const vehicles = await getLiveVehicles();
@@ -146,12 +158,20 @@ export default {
         headers: liveHeaders,
       });
     }
-    if (parts.length === 3 && parts[0] === "stop" && parts[2] === "realtime") {
-      let stopId;
-      try { stopId = decodeURIComponent(parts[1]); } catch { return liveJson({ error: "bad stop id" }, 400); }
+    if (parts.length === 1 && parts[0] === "realtime") {
+      const queries = [...new Set(url.searchParams.getAll("q"))].slice(0, realtimeMaxQueries);
       const index = await getRealtimeIndex();
       if (!index) return liveJson({ error: "realtime unavailable" }, 502);
-      return new Response(req.method === "HEAD" ? null : JSON.stringify({ stop_id: stopId, realtime: index.get(stopId) ?? [] }), {
+      const nowSeconds = Date.now() / 1000;
+      const realtime = [];
+      for (const q of queries) {
+        const at = q.lastIndexOf("@");
+        const scheduled = toNumber(q.slice(at + 1));
+        const entry = at > 0 && scheduled != null ? index.get(stripBrackets(q.slice(0, at))) : null;
+        if (!entry || (entry.updated != null && nowSeconds - entry.updated > realtimeMaxAge)) continue;
+        realtime.push({ q, ...matchRealtime(entry, scheduled) });
+      }
+      return new Response(req.method === "HEAD" ? null : JSON.stringify({ realtime }), {
         status: 200,
         headers: liveHeaders,
       });
