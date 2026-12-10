@@ -59,6 +59,7 @@ async function loadLiveVehicles() {
         routeId: routeId.replace(/^\[[^\]]+\]/, ""),
         lat: vehicle?.position?.latitude,
         lng: vehicle?.position?.longitude,
+        bearing: vehicle?.position?.bearing ?? null,
         timestamp: vehicle?.timestamp,
         tripId,
       };
