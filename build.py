@@ -4,15 +4,9 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 PLANS_URL = "https://go.tmlmobilidade.pt/hub/api/v1/53JAZ/plans"
-# IDS = ["0HN8A", "6LT2V", "F5UJE", "PAXLX", "Q1N3Y"]
-IDS = ["PLAGF", "FR6KW", "G1TJK", "9PBPN", "6QSUJ"]
+AGENCY_IDS = ["KJTOU", "1H6XC", "OP1VZ", "VZAS3", "8NDX4"]
 ID_FIELDS = ("_id", "id", "plan_id", "code")
 URL_FIELDS = ("operation_gtfs_normalized_url", "gtfs_url", "gtfs", "download_url", "file_url", "url")
-EXTEND_CALENDAR_AGENCIES = {"ut2", "ut4"}
-calendar_end_by_agency = {
-    agency: os.environ.get(f"{agency.upper()}_CALENDAR_END", "20261231")
-    for agency in EXTEND_CALENDAR_AGENCIES
-}
 DROP_FILES = set()
 DROP_COLS = set()
 KEYS = {
@@ -55,24 +49,33 @@ if os.environ.get("LOCAL_DIR"):
 else:
     plans = json.loads(get(PLANS_URL))
     if isinstance(plans, dict): plans = next((v for v in plans.values() if isinstance(v, list)), [plans])
+    active_by_agency = {}
     for plan in plans:
-        agency = str(plan.get("agency_code") or "").strip().lower()
-        active_until = str(plan.get("active_until") or "").strip()
-        if agency in EXTEND_CALENDAR_AGENCIES and len(active_until) == 8 and active_until.isdigit():
-            calendar_end_by_agency[agency] = active_until
-    by_id = {first(p, ID_FIELDS): p for p in plans if first(p, ID_FIELDS)}
-    missing = [i for i in IDS if i not in by_id]
-    if missing: sys.exit(f"Plan IDs not found: {missing}. Keys: {list(plans[0].keys()) if plans else None}")
-    urls = {i: first(by_id[i], URL_FIELDS) for i in IDS}
-    if any(not u for u in urls.values()): sys.exit("A selected plan has no GTFS download URL")
-    state = hashlib.sha256(json.dumps([by_id[i] for i in IDS], sort_keys=True).encode()).hexdigest()
+        agency_id = str(plan.get("agency_id") or "").strip().upper()
+        if agency_id not in AGENCY_IDS:
+            continue
+        if plan.get("is_active") is True:
+            active_by_agency.setdefault(agency_id, []).append(plan)
+    missing = [agency_id for agency_id in AGENCY_IDS if not active_by_agency.get(agency_id)]
+    duplicates = [agency_id for agency_id in AGENCY_IDS if len(active_by_agency.get(agency_id, [])) > 1]
+    if missing or duplicates:
+        details = []
+        if missing: details.append(f"no active plan for agency IDs: {missing}")
+        if duplicates: details.append(f"multiple active plans for agency IDs: {duplicates}")
+        sys.exit("Invalid active plans: " + "; ".join(details))
+    selected = [active_by_agency[agency_id][0] for agency_id in AGENCY_IDS]
+    urls = [first(plan, URL_FIELDS) for plan in selected]
+    if any(not url for url in urls):
+        missing_urls = [plan.get("agency_id") for plan, url in zip(selected, urls) if not url]
+        sys.exit(f"Active plans have no GTFS download URL for agency IDs: {missing_urls}")
+    state = hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()
     if os.path.exists("last_state.txt") and open("last_state.txt").read() == state and not os.environ.get("FORCE"):
         set_output("changed", "false"); sys.exit(0)
     os.makedirs("zips", exist_ok=True)
     zip_paths = []
-    for i in IDS:
-        path = f"zips/{i}.zip"
-        with open(path, "wb") as f: f.write(get(urls[i]))
+    for agency_id, plan, url in zip(AGENCY_IDS, selected, urls):
+        path = f"zips/{agency_id}.zip"
+        with open(path, "wb") as f: f.write(get(url))
         zip_paths.append(path)
 
 zips = [zipfile.ZipFile(p) for p in zip_paths]
@@ -100,27 +103,6 @@ for name in sorted(files):
                     if seen: continue
                     seen.add(1)
                 w.writerow(row)
-calendar_path = "merged/calendar.txt"
-if os.path.exists(calendar_path):
-    with open(calendar_path, encoding="utf-8", newline="") as source:
-        calendar_reader = csv.DictReader(source)
-        calendar_cols = calendar_reader.fieldnames or []
-        calendar_rows = list(calendar_reader)
-
-    changed = False
-    for calendar in calendar_rows:
-        agency = calendar.get("service_id", "").split(":", 1)[0].lower()
-        target_end = calendar_end_by_agency.get(agency)
-        current_end = calendar.get("end_date", "")
-        if target_end and current_end and current_end < target_end:
-            calendar["end_date"] = target_end
-            changed = True
-
-    if changed:
-        with open(calendar_path, "w", newline="", encoding="utf-8") as destination:
-            writer = csv.DictWriter(destination, calendar_cols, extrasaction="ignore", lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(calendar_rows)
             
 def rows(name):
     path = f"merged/{name}"
