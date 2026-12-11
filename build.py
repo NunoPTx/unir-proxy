@@ -1,6 +1,6 @@
 """Build static JSON files for the UNIR map page's TML transit API."""
 import csv, glob, hashlib, io, json, os, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 PLANS_URL = "https://go.tmlmobilidade.pt/hub/api/v1/53JAZ/plans"
@@ -81,6 +81,12 @@ else:
 zips = [zipfile.ZipFile(p) for p in zip_paths]
 files = {n for z in zips for n in z.namelist() if n.endswith(".txt")} - DROP_FILES
 def reader(z, name): return csv.DictReader(io.TextIOWrapper(z.open(name), "utf-8-sig", newline=""))
+feed_end_dates = []
+for z in zips:
+    if "feed_info.txt" in z.namelist():
+        info = next(reader(z, "feed_info.txt"), {})
+        if info.get("feed_end_date", "").isdigit():
+            feed_end_dates.append(info["feed_end_date"])
 os.makedirs("merged", exist_ok=True)
 for name in sorted(files):
     cols = []
@@ -146,33 +152,58 @@ for p in rows("shapes.txt"):
 for points in shapes.values(): points.sort(key=lambda p: int(p.get("shape_pt_sequence") or 0))
 
 today = datetime.now(ZoneInfo("Europe/Lisbon")).date()
-date_key = today.strftime("%Y%m%d")
-weekday = today.strftime("%A").lower()
-active_services = set()
-for cal in rows("calendar.txt"):
-    if cal.get("start_date", "") <= date_key <= cal.get("end_date", "") and cal.get(weekday) == "1":
-        active_services.add(cal.get("service_id", ""))
+end_key = max(feed_end_dates, default=today.strftime("%Y%m%d"))
+try:
+    schedule_end = datetime.strptime(end_key, "%Y%m%d").date()
+except ValueError:
+    schedule_end = today
+if schedule_end < today:
+    schedule_end = today
+    
+calendar_by_service = {r.get("service_id", ""): r for r in rows("calendar.txt")}
+exceptions_by_date = {}
 for exception in rows("calendar_dates.txt"):
-    if exception.get("date") == date_key:
-        if exception.get("exception_type") == "1": active_services.add(exception.get("service_id", ""))
-        elif exception.get("exception_type") == "2": active_services.discard(exception.get("service_id", ""))
-trips_active = {t.get("trip_id", ""): t for t in rows("trips.txt") if t.get("service_id", "") in active_services}
-departures_by_stop = {}
-for st in rows("stop_times.txt"):
-    trip = trips_active.get(st.get("trip_id", ""))
-    stop_id = st.get("stop_id", "")
-    if not trip or stop_id not in stop_by_id: continue
-    route = route_by_id.get(trip.get("route_id", ""), {})
-    departure = st.get("departure_time") or st.get("arrival_time", "")
-    departures_by_stop.setdefault(stop_id, []).append({
-        "stop_id": stop_id, "route_short_name": route.get("route_short_name") or route.get("line_short_name") or route.get("line_id", ""),
-        "trip_headsign": trip.get("trip_headsign", ""), "trip_id": trip.get("trip_id", ""),
-        "departure_time": departure, "arrival_time": st.get("arrival_time", departure),
-    })
-for stop_id in stop_by_id:
-    departures = departures_by_stop.get(stop_id, [])
-    departures.sort(key=lambda d: tuple(int(n) for n in (d["departure_time"] or "0:0:0").split(":")))
-    dump({"date": today.isoformat(), "departures": departures}, f"site/stops/{safe_id(stop_id)}/schedule/{today.isoformat()}.json")
+    exceptions_by_date.setdefault(exception.get("date", ""), []).append(exception)
+trips_by_service = {}
+for trip in rows("trips.txt"):
+    trips_by_service.setdefault(trip.get("service_id", ""), []).append(trip)
+schedule_by_stop = {stop_id: {} for stop_id in stop_by_id}
+schedule_date = today
+while schedule_date <= schedule_end:
+    date_key = schedule_date.strftime("%Y%m%d")
+    weekday = schedule_date.strftime("%A").lower()
+    active_services = {
+        service_id for service_id, cal in calendar_by_service.items()
+        if cal.get("start_date", "") <= date_key <= cal.get("end_date", "") and cal.get(weekday) == "1"
+    }
+    for exception in exceptions_by_date.get(date_key, []):
+        service_id = exception.get("service_id", "")
+        if exception.get("exception_type") == "1": active_services.add(service_id)
+        elif exception.get("exception_type") == "2": active_services.discard(service_id)
+
+    departures_by_stop = {}
+    for service_id in active_services:
+        for trip in trips_by_service.get(service_id, []):
+            route = route_by_id.get(trip.get("route_id", ""), {})
+            for st in stop_times.get(trip.get("trip_id", ""), []):
+                stop_id = st.get("stop_id", "")
+                if stop_id not in stop_by_id: continue
+                departure = st.get("departure_time") or st.get("arrival_time", "")
+                departures_by_stop.setdefault(stop_id, []).append({
+                    "stop_id": stop_id,
+                    "route_short_name": route.get("route_short_name") or route.get("line_short_name") or route.get("line_id", ""),
+                    "trip_headsign": trip.get("trip_headsign", ""), "trip_id": trip.get("trip_id", ""),
+                    "departure_time": departure, "arrival_time": st.get("arrival_time", departure),
+                })
+    date_iso = schedule_date.isoformat()
+    for stop_id, departures in departures_by_stop.items():
+        departures.sort(key=lambda d: tuple(int(n) for n in (d["departure_time"] or "0:0:0").split(":")))
+        schedule_by_stop[stop_id][date_iso] = departures
+    schedule_date += timedelta(days=1)
+
+for stop_id, schedules in schedule_by_stop.items():
+    dump({"start_date": today.isoformat(), "end_date": schedule_end.isoformat(), "schedules": schedules},
+         f"site/stops/{safe_id(stop_id)}/schedules.json")
 
 for (rid, direction), trip in trips_by_key.items():
     points = [{"shape_pt_lat": p.get("shape_pt_lat", ""), "shape_pt_lon": p.get("shape_pt_lon", ""),
