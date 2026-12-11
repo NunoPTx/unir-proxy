@@ -147,6 +147,7 @@ export default {
     const parts = url.pathname.split("/").filter(Boolean);
     const dir = url.searchParams.get("direction") ?? "0";
     let target;
+    let requestedScheduleDate = null;
 
     if (parts.length === 0) {
       return json({ endpoints: ["/routes/list?operator=unir", "/stops/list?operator=unir", "/route/{route_id}/stops?direction=0&operator=unir", "/route/{route_id}/shape?direction=0&operator=unir", "/stop/{stop_id}/schedule?date=YYYY-MM-DD&limit=300&operator=unir", "/realtime?q={trip_id}@{scheduled_epoch}", "/vehicles/unir", "/all-stops", "/lines", "/meta"] });
@@ -183,7 +184,8 @@ export default {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("date") ?? "")) return json({ error: "date must be YYYY-MM-DD" }, 400);
       let stopId;
       try { stopId = decodeURIComponent(parts[1]); } catch { return json({ error: "bad stop id" }, 400); }
-      target = `/stops/${encodeAssetId(stopId)}/schedule/${url.searchParams.get("date")}.json`;
+      requestedScheduleDate = url.searchParams.get("date");
+      target = `/stops/${encodeAssetId(stopId)}/schedules.json`;
     }
     else if (parts[0] === "route" && parts.length === 3 && ["shape", "stops"].includes(parts[2])) {
       if (!/^\d+$/.test(dir)) return json({ error: "bad direction" }, 400);
@@ -201,8 +203,19 @@ export default {
     } else return json({ error: "not found" }, 404);
 
     const assetUrl = new URL(target, url.origin);
-    const response = await env.ASSETS.fetch(new Request(assetUrl, req));
+    const assetRequest = requestedScheduleDate
+      ? new Request(assetUrl, { method: "GET", headers: req.headers })
+      : new Request(assetUrl, req);
+    const response = await env.ASSETS.fetch(assetRequest);
     if (!response.ok) return json({ error: "not found" }, 404);
+    if (requestedScheduleDate) {
+      const asset = await response.json();
+      if (requestedScheduleDate < asset.start_date || requestedScheduleDate > asset.end_date) {
+        return json({ error: "date outside available GTFS period", start_date: asset.start_date, end_date: asset.end_date }, 404);
+      }
+      const body = { date: requestedScheduleDate, departures: asset.schedules?.[requestedScheduleDate] ?? [] };
+      return new Response(req.method === "HEAD" ? null : JSON.stringify(body), { status: 200, headers });
+    }
     return new Response(req.method === "HEAD" ? null : response.body, { status: 200, headers });
   },
 };
