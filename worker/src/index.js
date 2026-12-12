@@ -150,9 +150,9 @@ export default {
     let requestedScheduleDate = null;
 
     if (parts.length === 0) {
-      return json({ endpoints: ["/routes/list?operator=unir", "/stops/list?operator=unir", "/route/{route_id}/stops?direction=0&operator=unir", "/route/{route_id}/shape?direction=0&operator=unir", "/stop/{stop_id}/schedule?date=YYYY-MM-DD&limit=300&operator=unir", "/realtime?q={trip_id}@{scheduled_epoch}", "/vehicles/unir", "/all-stops", "/lines", "/meta"] });
+      return json({ endpoints: ["/routes/list", "/stops/list", "/route/{route_id}/stops?direction=0", "/route/{route_id}/shape?direction=0", "/stop/{stop_id}/schedule?date=YYYY-MM-DD", "/realtime?q={trip_id}@{scheduled_epoch}", "/vehicles", "/info"] });
     }
-    if (parts.length === 2 && parts[0] === "vehicles" && parts[1] === "unir") {
+    if (parts.length === 1 && parts[0] === "vehicles") {
       const vehicles = await getLiveVehicles();
       if (!vehicles) return liveJson({ error: "live vehicle positions unavailable" }, 502);
       return new Response(req.method === "HEAD" ? null : JSON.stringify({ vehicles }), {
@@ -194,13 +194,8 @@ export default {
       const encodedRoute = encodeAssetId(routeId);
       target = `/route/${encodedRoute}/${encodeURIComponent(dir)}/${parts[2]}.json`;
     }
-    else if (parts[0] === "all-stops") target = "/all-stops.json";
-    else if (parts[0] === "lines") target = "/lines.json";
-    else if (parts[0] === "meta") target = "/meta.json";
-    else if (parts[0] && /^[\w.-]+$/.test(parts[0])) {
-      if (!/^\d+$/.test(dir)) return json({ error: "bad direction" }, 400);
-      target = `/lines/${encodeURIComponent(parts[0])}/${dir}.json`;
-    } else return json({ error: "not found" }, 404);
+    else if (parts.length === 1 && parts[0] === "info") target = "/meta.json";
+    else return json({ error: "not found" }, 404);
 
     const assetUrl = new URL(target, url.origin);
     const assetRequest = requestedScheduleDate
